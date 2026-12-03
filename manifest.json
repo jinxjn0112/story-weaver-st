@@ -1,0 +1,9 @@
+{
+  "display_name": "剧情织梦",
+  "loading_order": 10,
+  "js": "index.js",
+  "css": "style.css",
+  "author": "剧情织梦",
+  "version": "0.2.0",
+  "auto_update": true
+}
