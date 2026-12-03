@@ -15,7 +15,7 @@ if not BROWSER:
 
 CURRENT = (ROOT / 'index.js').read_text()
 BASELINE = subprocess.run(
-    ['git', 'show', 'HEAD:index.js'], cwd=ROOT, capture_output=True,
+    ['git', 'show', 'cbae338b5eb33570c667d5ef3f085118ca5589fc:index.js'], cwd=ROOT, capture_output=True,
     text=True, check=True,
 ).stdout
 STYLE = (ROOT / 'style.css').read_text()
