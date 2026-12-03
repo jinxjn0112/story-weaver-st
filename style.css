@@ -289,6 +289,194 @@
     white-space: nowrap;
 }
 
+#story-weaver-panel .sw-fields {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 0.55em;
+}
+
+#story-weaver-panel .sw-section {
+    border: 1px solid var(--SmartThemeBorderColor, rgba(127, 127, 127, 0.3));
+    border-radius: 8px;
+    padding: 0.6em 0.7em;
+}
+
+#story-weaver-panel .sw-section summary {
+    cursor: pointer;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+#story-weaver-panel .sw-section summary small {
+    display: block;
+    margin: 0.3em 0 0 1em;
+    opacity: 0.7;
+    font-weight: 400;
+}
+
+#story-weaver-panel .sw-section[open] > :not(summary) {
+    margin-top: 0.7em;
+}
+
+#story-weaver-panel .sw-check {
+    display: flex;
+    align-items: center;
+    gap: 0.6em;
+    min-height: 32px;
+    overflow-wrap: anywhere;
+}
+
+#story-weaver-panel .sw-check input[type="checkbox"] {
+    width: auto;
+    flex: 0 0 auto;
+    margin: 0;
+}
+
+#story-weaver-panel .sw-world-list {
+    max-height: 180px;
+    overflow: auto;
+    margin-top: 0.5em;
+}
+
+#story-weaver-panel .sw-results {
+    min-width: 0;
+    padding-top: 0.7em;
+    border-top: 1px solid var(--SmartThemeBorderColor, #777);
+}
+
+#story-weaver-panel .sw-document-toolbar {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+    gap: 0.4em;
+    margin: 0.65em 0;
+}
+
+#story-weaver-panel .sw-body .menu_button {
+    min-width: 0;
+    min-height: 38px;
+    padding: 0.45em 0.6em;
+    align-items: center;
+    justify-content: center;
+    font: inherit;
+    line-height: 1.4;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+#story-weaver-panel .sw-document-toolbar .menu_button,
+#story-weaver-panel .sw-library .menu_button {
+    width: 100%;
+}
+
+#story-weaver-panel .sw-library {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 0.6em;
+    margin: 0.6em 0;
+    padding: 0.7em;
+    border: 1px solid var(--SmartThemeBorderColor, #777);
+    border-radius: 8px;
+}
+
+#story-weaver-panel .sw-library-item {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.3em;
+    padding: 0.6em 0;
+    border-bottom: 1px solid var(--SmartThemeBorderColor, #777);
+    overflow-wrap: anywhere;
+}
+
+#story-weaver-panel .sw-library .sw-field {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 0.35em;
+}
+
+#story-weaver-panel .sw-document {
+    padding: 1.1em 1.2em;
+    background: rgba(127, 127, 127, 0.04);
+    font-size: 0.98em;
+    line-height: 1.85;
+    white-space: normal;
+    text-align: start;
+}
+
+#story-weaver-panel .sw-document.sw-empty {
+    opacity: 0.65;
+}
+
+#story-weaver-panel .sw-document h1 {
+    margin: 0.2em 0 0.85em;
+    font-size: 1.6em;
+    line-height: 1.45;
+    letter-spacing: 0.03em;
+    color: var(--SmartThemeQuoteColor, #b49bff);
+}
+
+#story-weaver-panel .sw-document h2 {
+    margin: 1.5em 0 0.65em;
+    padding-bottom: 0.3em;
+    border-bottom: 1px solid var(--SmartThemeBorderColor, #777);
+    font-size: 1.22em;
+    line-height: 1.5;
+}
+
+#story-weaver-panel .sw-document h3,
+#story-weaver-panel .sw-document h4 {
+    margin: 1.1em 0 0.4em;
+    font-size: 1.08em;
+}
+
+#story-weaver-panel .sw-document p {
+    margin: 0.7em 0;
+    white-space: pre-line;
+}
+
+#story-weaver-panel .sw-document blockquote {
+    margin: 1em 0;
+    padding: 0.6em 0.9em;
+    border-left: 3px solid var(--SmartThemeQuoteColor, #b49bff);
+    border-radius: 0 8px 8px 0;
+    background: rgba(127, 127, 127, 0.1);
+}
+
+#story-weaver-panel .sw-document blockquote p {
+    margin: 0.3em 0;
+}
+
+#story-weaver-panel .sw-document ul,
+#story-weaver-panel .sw-document ol {
+    padding-left: 1.5em;
+    margin: 0.7em 0;
+}
+
+#story-weaver-panel .sw-document li {
+    margin: 0.45em 0;
+}
+
+#story-weaver-panel .sw-document strong {
+    font-weight: 700;
+}
+
+#story-weaver-panel .sw-document hr {
+    margin: 1.6em 0;
+    border: 0;
+    border-top: 1px solid var(--SmartThemeBorderColor, #777);
+    opacity: 0.55;
+}
+
+#story-weaver-panel .sw-document pre {
+    max-width: 100%;
+    overflow: auto;
+    white-space: pre-wrap;
+}
+
 @media (max-width: 480px) {
     #story-weaver-panel .sw-window {
         border-radius: 14px;

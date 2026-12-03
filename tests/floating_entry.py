@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check floating controls, settings and viewport changes without real chat or API calls."""
 import argparse
+import base64
 import html
 import json
 import re
@@ -177,7 +178,7 @@ window.addEventListener('load', async () => {
         await pause();
         check('switch_shows_and_opens_window', !root.hidden && !panel.hidden && fits(panel));
         check('single_settings_entry_and_window', document.querySelectorAll('#story-weaver-settings').length === 1 && document.querySelectorAll('#story-weaver-panel').length === 1);
-        setWindowOpen(false);
+        document.getElementById('sw-close').click();
         const send = document.getElementById('fixture-send');
         const r = send.getBoundingClientRect();
         check('chat_input_remains_clickable', document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === send);
@@ -197,13 +198,23 @@ def script(source):
     return '<script>' + source.replace('</script', '<\\/script') + '</script>'
 
 
-def exercise(directory, name, source, width=420, height=900, late=False, baseline=False, screenshots=None):
+def module_script(source):
+    """Load the actual module graph; only rewrite local URLs for the srcdoc fixture."""
+    def module_url(match):
+        name = match.group(1)
+        module_source = (ROOT / name).read_bytes()
+        return "from 'data:text/javascript;base64," + base64.b64encode(module_source).decode() + "'"
+    linked = re.sub(r"from ['\"]\./([^'\"]+\.js)['\"]", module_url, source)
+    return '<script type="module">' + linked.replace('</script', '<\\/script') + '</script>'
+
+
+def exercise(directory, name, source, width=420, height=900, late=False, baseline=False, screenshots=None, setup=SETUP, checks=CHECKS, budget=3500):
     case = dict(width=width, height=height, late=late, baseline=baseline)
     fixture = directory / (name + '.html')
     child = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>' + HOST_STYLE + STYLE + '</style>'
     child += '' if late else SHELL + SETTINGS
-    child += script('const FIXTURE = ' + json.dumps(case) + '; const SHELL = ' + json.dumps(SHELL) + '; const SETTINGS = ' + json.dumps(SETTINGS) + ';\n' + SETUP)
-    child += script(source) + script(CHECKS)
+    child += script('const FIXTURE = ' + json.dumps(case) + '; const SHELL = ' + json.dumps(SHELL) + '; const SETTINGS = ' + json.dumps(SETTINGS) + ';\n' + setup)
+    child += (script(source) if baseline else module_script(source)) + script(checks)
     driver = '''
 window.results = {}; window.roundtrip = false; window.savedSettings = null;
 const frame = document.createElement('iframe');
@@ -234,7 +245,7 @@ reloadFixture();
         '--disable-dev-shm-usage', '--disable-background-networking',
         '--no-first-run', '--no-default-browser-check', '--disable-extensions',
         '--user-data-dir=' + str(directory / (name + '-profile')),
-        '--window-size=1400,1200', '--virtual-time-budget=3500', '--dump-dom',
+        '--window-size=1400,1200', f'--virtual-time-budget={budget}', '--dump-dom',
     ]
     if screenshots and not baseline:
         command.append('--screenshot=' + str(screenshots / (name + '.png')))
@@ -248,24 +259,29 @@ reloadFixture();
     return json.loads(html.unescape(match.group(1)))
 
 
-parser = argparse.ArgumentParser()
-parser.add_argument('--screenshots', type=Path, help='Optional directory for synthetic UI screenshots')
-args = parser.parse_args()
-if args.screenshots:
-    args.screenshots.mkdir(parents=True, exist_ok=True)
-    args.screenshots = args.screenshots.resolve()
-with tempfile.TemporaryDirectory(prefix='story-weaver-regression-') as temporary:
-    directory = Path(temporary)
-    cases = [
-        ('baseline', BASELINE, 420, 900, False, True),
-        ('phone-portrait', CURRENT, 360, 800, False, False),
-        ('phone-landscape', CURRENT, 800, 360, False, False),
-        ('tablet-portrait', CURRENT, 800, 1100, False, False),
-        ('tablet-landscape', CURRENT, 1100, 800, False, False),
-        ('delayed-containers', CURRENT, 420, 900, True, False),
-    ]
-    for name, source, width, height, late, baseline in cases:
-        result = exercise(directory, name, source, width, height, late, baseline, args.screenshots)
-        print(name + ':', json.dumps(result, ensure_ascii=False), flush=True)
-        assert result and all(value is True for value in result.values()), result
-print('PASS: floating settings, maximize/restore, portrait/landscape rotation and saved preferences.')
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--screenshots', type=Path, help='Optional directory for synthetic UI screenshots')
+    args = parser.parse_args()
+    if args.screenshots:
+        args.screenshots.mkdir(parents=True, exist_ok=True)
+        args.screenshots = args.screenshots.resolve()
+    with tempfile.TemporaryDirectory(prefix='story-weaver-regression-') as temporary:
+        directory = Path(temporary)
+        cases = [
+            ('baseline', BASELINE, 420, 900, False, True),
+            ('phone-portrait', CURRENT, 360, 800, False, False),
+            ('phone-landscape', CURRENT, 800, 360, False, False),
+            ('tablet-portrait', CURRENT, 800, 1100, False, False),
+            ('tablet-landscape', CURRENT, 1100, 800, False, False),
+            ('delayed-containers', CURRENT, 420, 900, True, False),
+        ]
+        for name, source, width, height, late, baseline in cases:
+            result = exercise(directory, name, source, width, height, late, baseline, args.screenshots)
+            print(name + ':', json.dumps(result, ensure_ascii=False), flush=True)
+            assert result and all(value is True for value in result.values()), result
+    print('PASS: floating settings, maximize/restore, portrait/landscape rotation and saved preferences.')
+
+
+if __name__ == '__main__':
+    main()
