@@ -592,8 +592,10 @@ function bindPanel(root) {
 }
 
 function mount() {
-    const target = document.querySelector('#chat');
-    if (!target) return false;
+    // Chat redraws remove every #chat child. Keep controls in its stable shell,
+    // outside the scroll/blur container so fixed positioning uses the viewport.
+    const target = document.querySelector('#sheld');
+    if (!target?.querySelector('#chat')) return false;
     let root = document.getElementById(ROOT_ID);
     if (root) {
         if (root.parentElement !== target) target.append(root);
