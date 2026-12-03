@@ -1,6 +1,9 @@
 const MODULE_NAME = 'story_weaver';
 const ROOT_ID = 'story-weaver-panel';
+const SETTINGS_ID = 'story-weaver-settings';
 const DEFAULTS = {
+    showFloatingWindow: true,
+    windowMaximized: false,
     apiMode: 'tavern',
     endpoint: '',
     model: '',
@@ -69,6 +72,7 @@ function getSettings() {
     for (const [key, value] of Object.entries(DEFAULTS)) {
         if (target[key] === undefined) target[key] = value;
     }
+    target.showFloatingWindow = target.showFloatingWindow !== false;
     return target;
 }
 
@@ -418,12 +422,27 @@ function clamp(value, min, max) {
     return Math.min(Math.max(value, min), max);
 }
 
+function syncViewport() {
+    const root = document.getElementById(ROOT_ID);
+    if (!root) return;
+    const viewport = window.visualViewport;
+    const width = viewport?.width ?? window.innerWidth;
+    const height = viewport?.height ?? window.innerHeight;
+    root.style.left = `${viewport?.offsetLeft ?? 0}px`;
+    root.style.top = `${viewport?.offsetTop ?? 0}px`;
+    root.style.width = `${width}px`;
+    root.style.height = `${height}px`;
+    root.style.setProperty('--sw-viewport-width', `${width}px`);
+    root.style.setProperty('--sw-viewport-height', `${height}px`);
+}
+
 function placeWindow(left, top, save = false) {
+    const root = document.getElementById(ROOT_ID);
     const panel = document.getElementById('sw-window');
-    if (!panel) return null;
+    if (!root || !panel || settings.windowMaximized) return null;
     const rect = panel.getBoundingClientRect();
-    const maxLeft = Math.max(12, window.innerWidth - rect.width - 12);
-    const maxTop = Math.max(12, window.innerHeight - rect.height - 12);
+    const maxLeft = Math.max(12, root.clientWidth - rect.width - 12);
+    const maxTop = Math.max(12, root.clientHeight - rect.height - 12);
     const position = {
         left: clamp(Number(left) || 0, 12, maxLeft),
         top: clamp(Number(top) || 0, 12, maxTop),
@@ -439,27 +458,99 @@ function placeWindow(left, top, save = false) {
     return position;
 }
 
+function fitWindow() {
+    syncViewport();
+    const panel = document.getElementById('sw-window');
+    if (!panel || panel.hidden || settings.windowMaximized) return;
+    const saved = settings.windowPosition;
+    if (saved && Number.isFinite(Number(saved.left)) && Number.isFinite(Number(saved.top))) {
+        placeWindow(saved.left, saved.top);
+    }
+}
+
+function syncWindowSize() {
+    const panel = document.getElementById('sw-window');
+    const maximize = document.getElementById('sw-maximize');
+    const maximized = settings.windowMaximized === true;
+    panel?.classList.toggle('sw-maximized', maximized);
+    if (maximize) {
+        maximize.textContent = maximized ? '还原' : '放大';
+        maximize.title = maximized ? '还原窗口大小' : '放大到可用屏幕';
+        maximize.setAttribute('aria-label', maximize.title);
+        maximize.setAttribute('aria-pressed', String(maximized));
+    }
+    fitWindow();
+}
+
 function setWindowOpen(open) {
     const panel = document.getElementById('sw-window');
     const toggle = document.getElementById('sw-toggle');
     if (!panel || !toggle) return;
+    open = Boolean(open && settings.showFloatingWindow);
     panel.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
     if (open) {
-        requestAnimationFrame(() => {
-            const saved = settings.windowPosition;
-            if (saved && Number.isFinite(Number(saved.left)) && Number.isFinite(Number(saved.top))) {
-                placeWindow(saved.left, saved.top);
-            } else {
-                panel.style.removeProperty('left');
-                panel.style.removeProperty('top');
-                panel.style.removeProperty('right');
-                panel.style.removeProperty('bottom');
-            }
-        });
-    } else {
-        toggle.focus();
+        syncWindowSize();
+        requestAnimationFrame(fitWindow);
+    } else if (settings.showFloatingWindow) {
+        toggle.focus({ preventScroll: true });
     }
+}
+
+function syncFloatingVisibility() {
+    const visible = settings.showFloatingWindow !== false;
+    const root = document.getElementById(ROOT_ID);
+    const checkbox = document.getElementById('sw-show-floating-window');
+    if (!visible) setWindowOpen(false);
+    if (root) root.hidden = !visible;
+    if (checkbox) checkbox.checked = visible;
+}
+
+function showFloatingWindow() {
+    settings.showFloatingWindow = true;
+    mount();
+    syncFloatingVisibility();
+    setWindowOpen(true);
+    persistSettings();
+}
+
+function mountSettings() {
+    const target = document.querySelector('#extensions_settings') ?? document.querySelector('#extensions_settings2');
+    if (!target) return false;
+    let root = document.getElementById(SETTINGS_ID);
+    if (root) {
+        if (root.parentElement !== target) target.append(root);
+        return true;
+    }
+    root = document.createElement('div');
+    root.id = SETTINGS_ID;
+    root.className = 'extension_container';
+    root.innerHTML = `
+      <div class="inline-drawer">
+        <div class="inline-drawer-toggle inline-drawer-header">
+          <b>剧情织梦</b>
+          <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+        </div>
+        <div class="inline-drawer-content">
+          <label for="sw-show-floating-window" class="checkbox_label">
+            <input id="sw-show-floating-window" type="checkbox">
+            <span>显示悬浮窗</span>
+          </label>
+          <p class="sw-settings-note">关闭后隐藏羽毛入口和窗口；开关状态会自动保存。</p>
+          <button id="sw-open-window" class="menu_button" type="button">打开悬浮窗</button>
+        </div>
+      </div>`;
+    target.append(root);
+    root.querySelector('#sw-show-floating-window').addEventListener('change', (event) => {
+        settings.showFloatingWindow = event.target.checked;
+        mount();
+        syncFloatingVisibility();
+        if (settings.showFloatingWindow) setWindowOpen(true);
+        persistSettings();
+    });
+    root.querySelector('#sw-open-window').addEventListener('click', showFloatingWindow);
+    syncFloatingVisibility();
+    return true;
 }
 
 function bindWindowDrag(root) {
@@ -472,22 +563,25 @@ function bindWindowDrag(root) {
         if (!drag || event.pointerId !== drag.pointerId) return;
         drag = null;
         const rect = panel.getBoundingClientRect();
-        placeWindow(rect.left, rect.top, true);
+        const bounds = root.getBoundingClientRect();
+        placeWindow(rect.left - bounds.left, rect.top - bounds.top, true);
     };
 
     header.addEventListener('pointerdown', (event) => {
-        if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return;
+        if (settings.windowMaximized || !event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return;
         if (event.target.closest('button, input, select, textarea, a')) return;
         const rect = panel.getBoundingClientRect();
+        const bounds = root.getBoundingClientRect();
         drag = { pointerId: event.pointerId, offsetX: event.clientX - rect.left, offsetY: event.clientY - rect.top };
-        placeWindow(rect.left, rect.top);
+        placeWindow(rect.left - bounds.left, rect.top - bounds.top);
         try { header.setPointerCapture(event.pointerId); } catch { /* capture may be unavailable */ }
         event.preventDefault();
     });
 
     header.addEventListener('pointermove', (event) => {
-        if (!drag || event.pointerId !== drag.pointerId) return;
-        placeWindow(event.clientX - drag.offsetX, event.clientY - drag.offsetY);
+        if (!drag || event.pointerId !== drag.pointerId || settings.windowMaximized) return;
+        const bounds = root.getBoundingClientRect();
+        placeWindow(event.clientX - bounds.left - drag.offsetX, event.clientY - bounds.top - drag.offsetY);
         event.preventDefault();
     });
     header.addEventListener('pointerup', finishDrag);
@@ -507,7 +601,10 @@ function makePanel() {
             <span class="fa-solid fa-feather-pointed" aria-hidden="true"></span>
             <span><strong id="sw-window-title">剧情织梦</strong><small>剧情策划</small></span>
           </div>
-          <button type="button" id="sw-close" class="sw-close" aria-label="收起剧情织梦" title="收起">×</button>
+          <div class="sw-window-controls">
+            <button type="button" id="sw-maximize" class="sw-maximize" aria-label="放大到可用屏幕" title="放大到可用屏幕" aria-pressed="false">放大</button>
+            <button type="button" id="sw-close" class="sw-close" aria-label="收起剧情织梦" title="收起">×</button>
+          </div>
         </header>
         <div class="sw-body">
           <p class="sw-intro">把人设、聊天进展和你的想法织成下一段剧情。生成结果仅留在本面板，不会自动发进聊天。</p>
@@ -562,18 +659,15 @@ function bindPanel(root) {
     root.addEventListener('keydown', (event) => {
         if (event.key === 'Escape' && !root.querySelector('#sw-window')?.hidden) setWindowOpen(false);
     });
-    bindWindowDrag(root);
-    window.addEventListener('resize', () => {
-        const panel = root.querySelector('#sw-window');
-        if (!panel?.hidden && settings.windowPosition) {
-            const rect = panel.getBoundingClientRect();
-            const position = placeWindow(rect.left, rect.top);
-            if (position) {
-                settings.windowPosition = position;
-                persistSettings();
-            }
-        }
+    root.querySelector('#sw-maximize')?.addEventListener('click', () => {
+        settings.windowMaximized = !settings.windowMaximized;
+        syncWindowSize();
+        persistSettings();
     });
+    bindWindowDrag(root);
+    window.addEventListener('resize', fitWindow);
+    window.visualViewport?.addEventListener('resize', fitWindow);
+    window.visualViewport?.addEventListener('scroll', fitWindow);
     root.querySelector('#sw-api-mode')?.addEventListener('change', syncModeUi);
     for (const selector of ['#sw-endpoint', '#sw-model', '#sw-history-count', '#sw-extra-notes']) {
         root.querySelector(selector)?.addEventListener('change', saveTextSettings);
@@ -592,19 +686,22 @@ function bindPanel(root) {
 }
 
 function mount() {
-    // Chat redraws remove every #chat child. Keep controls in its stable shell,
-    // outside the scroll/blur container so fixed positioning uses the viewport.
-    const target = document.querySelector('#sheld');
-    if (!target?.querySelector('#chat')) return false;
+    // Use the page viewport, independent of the chat shell's clipping and layout.
+    const target = document.body;
+    if (!target) return false;
     let root = document.getElementById(ROOT_ID);
     if (root) {
         if (root.parentElement !== target) target.append(root);
+        syncFloatingVisibility();
+        syncViewport();
         return true;
     }
     root = makePanel();
     target.append(root);
     bindPanel(root);
     syncInputsFromSettings();
+    syncFloatingVisibility();
+    syncWindowSize();
     return true;
 }
 
@@ -630,9 +727,14 @@ function initialize() {
             setStatus('已切换对话。上一段企划已清空，避免混入另一条故事。');
         });
     }
-    if (mount()) return;
+    const tryMount = () => {
+        const settingsMounted = mountSettings();
+        const windowMounted = mount();
+        return settingsMounted && windowMounted;
+    };
+    if (tryMount()) return;
     const observer = new MutationObserver(() => {
-        if (mount()) observer.disconnect();
+        if (tryMount()) observer.disconnect();
     });
     observer.observe(document.body, { childList: true, subtree: true });
     window.setTimeout(() => observer.disconnect(), 30000);

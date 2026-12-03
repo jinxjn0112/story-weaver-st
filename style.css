@@ -1,11 +1,26 @@
 #story-weaver-panel {
     position: fixed;
-    inset: 0;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    height: 100dvh;
+    display: block;
     z-index: 10050;
     pointer-events: none;
     color: var(--SmartThemeBodyColor, inherit);
+    font: inherit;
+    writing-mode: horizontal-tb;
+    /* Leave less clearance above the composer when the keyboard shrinks the view. */
+    --sw-float-bottom: min(calc(88px + env(safe-area-inset-bottom)), max(12px, calc(var(--sw-viewport-height, 100vh) - 144px)));
 }
 
+#story-weaver-panel,
+#story-weaver-panel * {
+    box-sizing: border-box;
+}
+
+#story-weaver-panel[hidden],
 #story-weaver-panel [hidden] {
     display: none !important;
 }
@@ -13,7 +28,7 @@
 #story-weaver-panel .sw-toggle {
     position: absolute;
     right: max(16px, env(safe-area-inset-right));
-    bottom: calc(88px + env(safe-area-inset-bottom));
+    bottom: var(--sw-float-bottom);
     display: grid;
     width: 54px;
     height: 54px;
@@ -36,10 +51,10 @@
 #story-weaver-panel .sw-window {
     position: absolute;
     right: max(12px, env(safe-area-inset-right));
-    bottom: calc(88px + env(safe-area-inset-bottom));
+    bottom: var(--sw-float-bottom);
     display: flex;
-    width: min(430px, calc(100vw - 24px));
-    max-height: min(80vh, 780px);
+    width: min(480px, calc(var(--sw-viewport-width, 100vw) - 24px));
+    max-height: min(780px, calc(var(--sw-viewport-height, 100vh) - var(--sw-float-bottom) - 12px));
     flex-direction: column;
     overflow: hidden;
     border: 1px solid var(--SmartThemeBorderColor, rgba(127, 127, 127, 0.38));
@@ -51,9 +66,26 @@
     pointer-events: auto;
 }
 
+#story-weaver-panel .sw-window.sw-maximized {
+    top: max(8px, env(safe-area-inset-top)) !important;
+    right: max(8px, env(safe-area-inset-right)) !important;
+    bottom: max(8px, env(safe-area-inset-bottom)) !important;
+    left: max(8px, env(safe-area-inset-left)) !important;
+    width: auto;
+    height: auto;
+    max-width: none;
+    max-height: none;
+    border-radius: 12px;
+}
+
+#story-weaver-panel .sw-window.sw-maximized .sw-window-header {
+    cursor: default;
+}
+
 #story-weaver-panel .sw-window-header {
     display: flex;
     min-height: 54px;
+    flex: 0 0 auto;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
@@ -87,6 +119,29 @@
     font-weight: 400;
 }
 
+#story-weaver-panel .sw-window-controls {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 6px;
+}
+
+#story-weaver-panel .sw-maximize {
+    width: auto;
+    min-width: 54px;
+    min-height: 36px;
+    height: auto;
+    padding: 6px 10px;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(127, 127, 127, 0.38));
+    border-radius: 8px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    white-space: nowrap;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
 #story-weaver-panel .sw-close {
     display: grid;
     width: 36px;
@@ -107,12 +162,22 @@
 }
 
 #story-weaver-panel .sw-body {
-    display: grid;
+    display: flex;
+    width: 100%;
+    min-width: 0;
     min-height: 0;
-    gap: 0.55em;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 0.6em;
     overflow: auto;
     padding: 0.8em 0.9em 0.95em;
     overscroll-behavior: contain;
+}
+
+#story-weaver-panel .sw-body > * {
+    min-width: 0;
+    max-width: 100%;
+    flex-shrink: 0;
 }
 
 #story-weaver-panel .sw-intro,
@@ -148,10 +213,26 @@
     margin-top: 0.35em;
 }
 
+#story-weaver-panel .sw-actions {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+}
+
 #story-weaver-panel .sw-actions .menu_button,
 #story-weaver-panel .sw-result-tools .menu_button {
+    display: flex;
+    width: 100%;
     min-width: 0;
     min-height: 2.65em;
+    height: auto;
+    align-items: center;
+    justify-content: center;
+    margin: 0;
+    padding: 0.55em 0.65em;
+    font: inherit;
+    line-height: 1.4;
+    text-align: center;
+    white-space: normal;
+    word-break: normal;
     overflow-wrap: anywhere;
 }
 
@@ -191,9 +272,25 @@
     opacity: 0.5;
 }
 
+#story-weaver-panel .sw-window.sw-maximized .sw-output {
+    max-height: none;
+    overflow: visible;
+}
+
+#story-weaver-settings .sw-settings-note {
+    margin: 0.5em 0;
+    font-size: 0.9em;
+    opacity: 0.75;
+}
+
+#story-weaver-settings .menu_button {
+    width: auto;
+    min-width: 8em;
+    white-space: nowrap;
+}
+
 @media (max-width: 480px) {
     #story-weaver-panel .sw-window {
-        max-height: min(82vh, 780px);
         border-radius: 14px;
     }
 
