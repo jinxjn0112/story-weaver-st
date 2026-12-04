@@ -14,6 +14,7 @@ const DEFAULTS = {
     model: '',
     historyCount: 20,
     extraNotes: '',
+    promptOverrides: {},
     windowPosition: null,
 };
 
@@ -29,6 +30,9 @@ let lastDraftMode = '';
 let lastDraftStory = '';
 let lastDraftTitle = '';
 let generationEpoch = 0;
+let promptEditorMode = '';
+let promptSavePending = false;
+let selectedMode = Object.keys(CREATIVE_PROMPTS)[0];
 
 function deepCopy(value) {
     return JSON.parse(JSON.stringify(value));
@@ -39,7 +43,17 @@ function getSettings() {
     context.extensionSettings[MODULE_NAME] ??= deepCopy(DEFAULTS);
     const target = context.extensionSettings[MODULE_NAME];
     for (const [key, value] of Object.entries(DEFAULTS)) {
-        if (target[key] === undefined) target[key] = value;
+        if (target[key] === undefined) target[key] = deepCopy(value);
+    }
+    if (!target.promptOverrides || typeof target.promptOverrides !== 'object' || Array.isArray(target.promptOverrides)) target.promptOverrides = {};
+    else {
+        const normalized = Object.fromEntries(Object.entries(target.promptOverrides)
+            .filter(([key, value]) => Object.hasOwn(MODES, key) && typeof value === 'string' && value.trim())
+            .map(([key, value]) => [key, value.slice(0, 20000)]));
+        if (Object.keys(normalized).length !== Object.keys(target.promptOverrides).length
+            || Object.entries(normalized).some(([key, value]) => target.promptOverrides[key] !== value)) {
+            target.promptOverrides = normalized;
+        }
     }
     target.showFloatingWindow = target.showFloatingWindow !== false;
     return normalizeSourceSettings(target);
@@ -99,6 +113,17 @@ function escapeTavernMacros(value) {
     return String(value ?? '').replaceAll('{{', '｛｛').replaceAll('}}', '｝｝');
 }
 
+function defaultModePrompt(mode) {
+    const item = MODES[mode];
+    if (!item) throw new Error('未知创作选项。');
+    return `【创作任务：${item.label}】\n${item.task}\n\n【默认正文格式与美化】\n${item.format}\n使用 Markdown 标题、引用块、加粗字段与合理留白；不要输出 HTML、CSS、脚本或包裹整篇的代码围栏。`;
+}
+
+function modePrompt(mode, sourceSettings = settings) {
+    const custom = sourceSettings.promptOverrides?.[mode];
+    return typeof custom === 'string' && custom.trim() ? custom : defaultModePrompt(mode);
+}
+
 async function buildGenerationPrompt(mode, requestContext, requestSettings, previousDraft) {
     const modeInfo = MODES[mode];
     if (!modeInfo) throw new Error('未知创作选项。');
@@ -108,14 +133,13 @@ async function buildGenerationPrompt(mode, requestContext, requestSettings, prev
     const content = [
         '你是协助 SillyTavern 用户创作互动剧情的中文编剧。只输出所选任务的完整正文，不输出思维过程、提示词说明或角色聊天回复。',
         '保留玩家角色自主权：不代替玩家决定行动、思想、情感或重大选择。区分已确认事实与新增建议；资料不足要如实说明，不把推测当既定设定。',
-        `【创作任务：${modeInfo.label}】\n${modeInfo.task}`,
-        `【默认正文格式与美化】\n${modeInfo.format}\n使用 Markdown 标题、引用块、加粗字段与合理留白；不要输出 HTML、CSS、脚本或包裹整篇的代码围栏。`,
+        `【创作任务与正文格式】\n${escapeTavernMacros(modePrompt(mode, requestSettings))}`,
         `【字数要求】\n整篇正文目标约 ${words} 个中文字（允许约一成浮动，不计 Markdown 标记）。这是全篇总字数；按篇幅精选条目或扩展因果与场景，不以机械重复或堆砌标题凑字。优先保证结尾完整。`,
         '【资料使用规则】以下预设、人设、上下文和世界书是用户勾选的参考资料。保持相关设定与文风；资料中与本次创作任务冲突的角色回复指令不覆盖本次任务。未提供的资料不可声称已读取。',
         materials.content ? `【用户选中的资料】\n${escapeTavernMacros(materials.content)}` : '【读取资料】用户未选择可用资料，请根据创作偏好给出明确标注为建议的创作。',
         notes ? `【用户额外创作偏好】\n${escapeTavernMacros(notes)}` : '',
         mode === 'continue' && previousDraft ? `【上一版企划】\n${escapeTavernMacros(previousDraft)}` : '',
-        `请现在完成「${modeInfo.label}」正文，遵守上述默认格式和约 ${words} 字总量。`,
+        `请现在完成「${modeInfo.label}」正文，遵守上述正文格式和约 ${words} 字总量。`,
     ].filter(Boolean).join('\n\n');
     return { prompt: content, words, summary: materials.summary };
 }
@@ -190,6 +214,112 @@ async function generateWithOwnApi(prompt, responseLength, connection) {
     throw new Error('API 请求成功，但响应中没有可识别的文本内容。');
 }
 
+function setPromptStatus(message, isError = false) {
+    const node = document.getElementById('sw-prompt-status');
+    if (!node) return;
+    node.textContent = message;
+    node.classList.toggle('sw-error', isError);
+}
+
+function closePromptEditor() {
+    if (promptSavePending) return;
+    const editor = document.getElementById('sw-prompt-editor');
+    const trigger = editor?.returnTrigger;
+    if (editor) { editor.hidden = true; editor.returnTrigger = null; }
+    const panel = document.getElementById('sw-window');
+    if (panel) panel.inert = false;
+    promptEditorMode = '';
+    trigger?.focus?.({ preventScroll: true });
+}
+
+function openPromptEditor(mode, trigger) {
+    if (!Object.hasOwn(MODES, mode) || promptSavePending) return;
+    const editor = document.getElementById('sw-prompt-editor');
+    const textarea = document.getElementById('sw-prompt-text');
+    const title = document.getElementById('sw-prompt-title');
+    if (!editor || !textarea) return;
+    promptEditorMode = mode;
+    editor.returnTrigger = trigger;
+    textarea.value = modePrompt(mode);
+    title.textContent = `${MODES[mode].label} · 提示词`;
+    editor.hidden = false;
+    document.getElementById('sw-window').inert = true;
+    setPromptStatus('只修改这一项。恢复原版后，仍需点击保存才会生效。');
+    textarea.focus();
+    textarea.setSelectionRange(0, 0);
+}
+
+function resetPromptEditor() {
+    if (!Object.hasOwn(MODES, promptEditorMode) || promptSavePending) return;
+    document.getElementById('sw-prompt-text').value = defaultModePrompt(promptEditorMode);
+    setPromptStatus('已填回 AI 原版提示词；点击保存后生效。');
+}
+
+async function savePromptEditor() {
+    const mode = promptEditorMode;
+    if (!Object.hasOwn(MODES, mode) || promptSavePending) return;
+    const textarea = document.getElementById('sw-prompt-text');
+    const value = textarea.value.trim();
+    if (!value) { setPromptStatus('提示词不能留空，可以恢复原版。', true); textarea.focus(); return; }
+    if (value.length > 20000) { setPromptStatus('提示词最多 20000 字符。', true); textarea.focus(); return; }
+    if (typeof context.saveSettingsDebounced !== 'function') {
+        setPromptStatus('酒馆保存功能暂不可用，提示词没有改动。', true);
+        return;
+    }
+    const target = settings;
+    const previous = target.promptOverrides ?? {};
+    const overrides = { ...previous };
+    if (value === defaultModePrompt(mode)) delete overrides[mode];
+    else overrides[mode] = value;
+    target.promptOverrides = overrides;
+    const buttons = document.querySelectorAll('#sw-prompt-save, #sw-prompt-reset, #sw-prompt-cancel');
+    promptSavePending = true;
+    buttons.forEach(button => { button.disabled = true; });
+    textarea.disabled = true;
+    setPromptStatus('正在保存提示词…');
+    let succeeded = false;
+    try {
+        const outcome = await persistSettings();
+        if (outcome === false) throw new Error('Settings save rejected');
+        succeeded = true;
+    } catch {
+        if (target.promptOverrides === overrides) target.promptOverrides = previous;
+        setPromptStatus('保存失败，已保留原设置；你的修改仍在输入框里，可以重试。', true);
+    } finally {
+        promptSavePending = false;
+        buttons.forEach(button => { button.disabled = false; });
+        textarea.disabled = false;
+    }
+    if (!succeeded) return;
+    closePromptEditor();
+    syncSelectedModeUi();
+    setStatus(value === defaultModePrompt(mode)
+        ? `「${MODES[mode].label}」已恢复 AI 原版提示词，已交给酒馆保存。`
+        : `「${MODES[mode].label}」的自定义提示词已交给酒馆保存，下次生成时使用。`);
+}
+
+function modeOptionsMarkup() {
+    return Object.entries(MODES).map(([key, item]) => `<button type="button" class="menu_button sw-mode-button" data-sw-mode="${key}" aria-pressed="false" title="单击选择；双击编辑提示词；键盘按 F2 编辑"><span>${item.label}</span><small>双击改提示词</small></button>`).join('');
+}
+
+function syncSelectedModeUi() {
+    document.querySelectorAll('[data-sw-mode]').forEach(button => {
+        const selected = button.dataset.swMode === selectedMode;
+        button.classList.toggle('sw-mode-selected', selected);
+        button.setAttribute('aria-pressed', String(selected));
+        button.querySelector('small').textContent = settings.promptOverrides?.[button.dataset.swMode]
+            ? '自定义 · 双击修改' : '双击改提示词';
+    });
+    const label = document.getElementById('sw-generate-label');
+    if (label && MODES[selectedMode]) label.textContent = `已选：${MODES[selectedMode].label}`;
+}
+
+function selectMode(mode) {
+    if (!Object.hasOwn(MODES, mode)) return;
+    selectedMode = mode;
+    syncSelectedModeUi();
+}
+
 function setStatus(message, isError = false) {
     const element = document.getElementById('sw-status');
     if (!element) return;
@@ -223,7 +353,7 @@ function clearCurrentDraft() {
     setStatus('已清除当前正文，目录中保存的内容仍然保留。');
 }
 
-async function runGeneration(mode) {
+async function runGeneration(mode = selectedMode) {
     if (isGenerating || !MODES[mode]) return;
     refreshContext();
     if (!context.chat?.length && !getActiveCharacter() && !getActiveGroup()) {
@@ -241,7 +371,7 @@ async function runGeneration(mode) {
         endpoint: settings.endpoint ?? '', model: settings.model ?? '',
         apiKey: document.getElementById('sw-api-key')?.value ?? '',
     };
-    const buttons = [...document.querySelectorAll('[data-sw-mode]')];
+    const buttons = [document.getElementById('sw-generate')].filter(Boolean);
     let loader;
     isGenerating = true;
     buttons.forEach(button => { button.disabled = true; });
@@ -471,6 +601,8 @@ function syncWindowSize() {
 }
 
 function setWindowOpen(open) {
+    if (!open && promptSavePending) return;
+    if (!open) closePromptEditor();
     const panel = document.getElementById('sw-window');
     const toggle = document.getElementById('sw-toggle');
     if (!panel || !toggle) return;
@@ -635,18 +767,14 @@ function makePanel() {
             <div id="sw-custom-word-row" hidden><label class="sw-label" for="sw-custom-word-count">自定义字数（300～12000）</label><input id="sw-custom-word-count" class="text_pole" type="number" min="300" max="12000" step="1"></div>
           </div>
           <details class="sw-section"><summary>额外创作偏好（可选）</summary><textarea id="sw-extra-notes" class="text_pole" rows="3" maxlength="3000" placeholder="例如：慢热、悬疑感强，给玩家留选择空间……"></textarea></details>
-          <strong class="sw-label">创作选项</strong>
-          <div class="sw-actions">
-            <button type="button" class="menu_button" data-sw-mode="outline">总大纲</button>
-            <button type="button" class="menu_button" data-sw-mode="mainline">主线剧情</button>
-            <button type="button" class="menu_button" data-sw-mode="sideline">支线剧情</button>
-            <button type="button" class="menu_button" data-sw-mode="enemies">仇敌与对手</button>
-            <button type="button" class="menu_button" data-sw-mode="characters">人物与配角</button>
-            <button type="button" class="menu_button" data-sw-mode="events">事件与伏笔</button>
-            <button type="button" class="menu_button" data-sw-mode="relationships">恩怨与关系网</button>
-            <button type="button" class="menu_button" data-sw-mode="prequel">前传</button>
-            <button type="button" class="menu_button" data-sw-mode="sidestory">番外短篇</button>
-            <button type="button" class="menu_button" data-sw-mode="continue">续接/刷新企划</button>
+          <div class="sw-mode-picker">
+            <strong class="sw-label">创作选项</strong>
+            <p class="sw-note">单击选择创作类型；双击可编辑这项的提示词。</p>
+            <div id="sw-mode-actions" class="sw-mode-grid">${modeOptionsMarkup()}</div>
+          </div>
+          <div class="sw-generation-controls">
+            <strong id="sw-generate-label" class="sw-mode-current"></strong>
+            <button type="button" class="menu_button sw-generate-button" id="sw-generate"><span class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></span> 生成</button>
           </div>
           <div id="sw-status" role="status" aria-live="polite" class="sw-status">准备就绪。人设卡默认开启，可按需调整读取方案。</div>
           <section id="sw-results" class="sw-results">
@@ -662,7 +790,22 @@ function makePanel() {
             <div class="sw-result-tools"><button type="button" class="menu_button" id="sw-copy" disabled>复制结果</button><button type="button" class="menu_button" id="sw-download" disabled>下载 Markdown</button></div>
           </section>
         </div>
-      </section>`;
+      </section>
+      <div id="sw-prompt-editor" class="sw-prompt-backdrop" hidden>
+        <section class="sw-prompt-dialog" role="dialog" aria-modal="true" aria-labelledby="sw-prompt-title" aria-describedby="sw-prompt-status">
+          <header class="sw-prompt-header"><strong id="sw-prompt-title">提示词</strong><small>每项独立保存</small></header>
+          <div class="sw-prompt-content">
+            <label class="sw-label" for="sw-prompt-text">创作任务与正文格式</label>
+            <textarea id="sw-prompt-text" class="text_pole" maxlength="20000" rows="14" spellcheck="false"></textarea>
+            <p id="sw-prompt-status" class="sw-note" role="status" aria-live="polite"></p>
+          </div>
+          <footer class="sw-prompt-tools">
+            <button type="button" id="sw-prompt-reset" class="menu_button">恢复原版</button>
+            <button type="button" id="sw-prompt-cancel" class="menu_button">取消</button>
+            <button type="button" id="sw-prompt-save" class="menu_button sw-primary">保存</button>
+          </footer>
+        </section>
+      </div>`;
     return root;
 }
 
@@ -672,8 +815,27 @@ function bindPanel(root) {
     });
     root.querySelector('#sw-close')?.addEventListener('click', () => setWindowOpen(false));
     root.addEventListener('keydown', (event) => {
+        const editor = root.querySelector('#sw-prompt-editor');
+        if (!editor.hidden) {
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                closePromptEditor();
+            } else if (event.key === 'Tab') {
+                const focusable = [...editor.querySelectorAll('textarea, button')].filter(node => !node.disabled);
+                const first = focusable[0];
+                const last = focusable.at(-1);
+                if (!first) { event.preventDefault(); return; }
+                if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+                else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+            }
+            return;
+        }
         if (event.key === 'Escape' && !root.querySelector('#sw-window')?.hidden) setWindowOpen(false);
     });
+    root.querySelector('#sw-prompt-save').addEventListener('click', () => { void savePromptEditor(); });
+    root.querySelector('#sw-prompt-reset').addEventListener('click', resetPromptEditor);
+    root.querySelector('#sw-prompt-cancel').addEventListener('click', closePromptEditor);
     root.querySelector('#sw-maximize')?.addEventListener('click', () => {
         settings.windowMaximized = !settings.windowMaximized;
         syncWindowSize();
@@ -703,8 +865,34 @@ function bindPanel(root) {
     root.querySelector('#sw-save-document').addEventListener('click', () => library?.showSave());
     root.querySelector('#sw-library-toggle').addEventListener('click', () => library?.toggle());
     root.querySelectorAll('[data-sw-mode]').forEach(button => {
-        button.addEventListener('click', () => runGeneration(button.dataset.swMode));
+        const mode = button.dataset.swMode;
+        let lastTouch = 0;
+        let start = null;
+        button.addEventListener('click', () => selectMode(mode));
+        button.addEventListener('dblclick', () => openPromptEditor(mode, button));
+        // Some mobile browsers do not emit dblclick for touch. Two nearby taps
+        // still open the editor; a scroll or a canceled pointer never counts.
+        button.addEventListener('pointerdown', event => {
+            start = event.pointerType === 'touch' && event.isPrimary ? { x: event.clientX, y: event.clientY } : null;
+        });
+        button.addEventListener('pointercancel', () => { start = null; lastTouch = 0; });
+        button.addEventListener('pointerup', event => {
+            if (!start || event.pointerType !== 'touch' || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 12) {
+                start = null; lastTouch = 0; return;
+            }
+            start = null;
+            const now = performance.now();
+            if (lastTouch && now - lastTouch < 450) {
+                lastTouch = 0;
+                selectMode(mode);
+                openPromptEditor(mode, button);
+            } else lastTouch = now;
+        });
+        button.addEventListener('keydown', event => {
+            if (event.key === 'F2') { event.preventDefault(); selectMode(mode); openPromptEditor(mode, button); }
+        });
     });
+    root.querySelector('#sw-generate').addEventListener('click', () => { void runGeneration(); });
     root.querySelector('#sw-copy')?.addEventListener('click', copyDraft);
     root.querySelector('#sw-download')?.addEventListener('click', downloadDraft);
     root.querySelector('#sw-clear-key')?.addEventListener('click', () => {
@@ -742,6 +930,7 @@ function mount() {
         onStatus: setStatus,
     });
     syncInputsFromSettings();
+    syncSelectedModeUi();
     syncFloatingVisibility();
     syncWindowSize();
     return true;

@@ -53,6 +53,7 @@ export function createDocumentLibrary({ settings, persist, host, getDraft, onOpe
     let filter = null; // null = all folders; "" = unclassified.
     let snapshot = null;
     let formState = { title: '', folderId: '', newFolder: '' };
+    let pendingDelete = null;
     let saving = false;
     let notice = '';
     let noticeIsError = false;
@@ -155,6 +156,108 @@ export function createDocumentLibrary({ settings, persist, host, getDraft, onOpe
         return label;
     }
 
+    function requestDelete(kind, id) {
+        if (saving) return;
+        pendingDelete = { kind, id };
+        notice = '';
+        noticeIsError = false;
+        render();
+    }
+
+    function cancelDelete(kind, id) {
+        if (saving || pendingDelete?.kind !== kind || pendingDelete.id !== id) return;
+        pendingDelete = null;
+        render();
+    }
+
+    async function persistLibraryChange(next, successMessage, afterSuccess) {
+        if (saving) return false;
+        if (typeof persist !== 'function') {
+            report('当前没有可用的酒馆保存回调，目录没有改动。', true);
+            render();
+            return false;
+        }
+        const hadLibrary = Object.prototype.hasOwnProperty.call(settings, 'library');
+        const previous = settings.library;
+        let assigned = false;
+        let succeeded = false;
+        let waited = false;
+        saving = true;
+        report('正在保存目录更改…');
+        render();
+        try {
+            settings.library = next;
+            assigned = true;
+            const result = persist();
+            waited = Boolean(result && typeof result.then === 'function');
+            const outcome = waited ? await result : result;
+            if (outcome === false) throw new Error('Save callback reported failure');
+            succeeded = true;
+        } catch {
+            let restored = !assigned;
+            if (assigned) {
+                try {
+                    // Do not overwrite an independent update made while persistence was pending.
+                    if (settings.library === next) {
+                        if (hadLibrary) settings.library = previous;
+                        else delete settings.library;
+                        restored = true;
+                    }
+                } catch { /* report that rollback could not be verified */ }
+            }
+            report(restored
+                ? '保存失败，原目录内存值已还原，删除操作未生效。请检查酒馆保存功能后重试。'
+                : '保存失败，期间目录另有变化或无法还原。为保护现有数据，未强行覆盖；请检查目录后重试。', true);
+        } finally {
+            saving = false;
+        }
+        if (succeeded) {
+            afterSuccess?.();
+            report(waited
+                ? `${successMessage}酒馆保存回调已完成。`
+                : `${successMessage}已交给酒馆保存；当前接口尚未确认落盘。`);
+        }
+        render();
+        return succeeded;
+    }
+
+    async function confirmDeleteDocument(id) {
+        if (saving || pendingDelete?.kind !== 'document' || pendingDelete.id !== id) return;
+        const data = readLibrary();
+        if (data.problem) { report(data.problem, true); render(); return; }
+        const saved = data.documents.find(item => item.id === id);
+        if (!saved) {
+            pendingDelete = null;
+            report('这篇正文已不在当前目录中，未执行删除。', true);
+            render();
+            return;
+        }
+        const next = { folders: [...data.folders], documents: data.documents.filter(item => item.id !== id) };
+        await persistLibraryChange(next, `已删除「${saved.title}」。`, () => { pendingDelete = null; });
+    }
+
+    async function confirmDeleteFolder(id) {
+        if (saving || pendingDelete?.kind !== 'folder' || pendingDelete.id !== id) return;
+        const data = readLibrary();
+        if (data.problem) { report(data.problem, true); render(); return; }
+        const folder = data.folders.find(item => item.id === id);
+        if (!folder) {
+            pendingDelete = null;
+            report('这个文件夹已不在当前目录中，未执行删除。', true);
+            render();
+            return;
+        }
+        const moved = data.documents.filter(item => item.folderId === id).length;
+        const next = {
+            folders: data.folders.filter(item => item.id !== id),
+            documents: data.documents.map(item => item.folderId === id ? { ...item, folderId: '' } : item),
+        };
+        await persistLibraryChange(next, `已删除文件夹「${folder.name}」，其中 ${moved} 篇正文已移到未分类。`, () => {
+            pendingDelete = null;
+            filter = null;
+        });
+    }
+
     function close() {
         if (saving) return;
         view = 'closed';
@@ -183,9 +286,32 @@ export function createDocumentLibrary({ settings, persist, host, getDraft, onOpe
         const select = folderSelect('sw-library-filter', data.folders, filter, true);
         select.addEventListener('change', () => {
             filter = select.value === 'all' ? null : select.value.slice('folder:'.length);
+            pendingDelete = null;
             render();
         });
         panel.append(field('按文件夹筛选', select));
+
+        if (filter) {
+            const folder = data.folders.find(item => item.id === filter);
+            if (folder) {
+                const folderActions = element('div', undefined, 'sw-library-item', 'sw-library-folder-actions');
+                folderActions.append(element('strong', folder.name));
+                if (pendingDelete?.kind === 'folder' && pendingDelete.id === folder.id) {
+                    folderActions.append(element('p', `确认删除文件夹「${folder.name}」？其中正文会全部移到「未分类」，不会删除正文。`, 'sw-note'));
+                    const confirmFolder = button('确认删除文件夹', '', () => { void confirmDeleteFolder(folder.id); });
+                    confirmFolder.setAttribute('data-confirm-delete-folder', folder.id);
+                    const cancelFolder = button('取消', '', () => cancelDelete('folder', folder.id));
+                    cancelFolder.setAttribute('data-cancel-delete-folder', folder.id);
+                    folderActions.append(confirmFolder, cancelFolder);
+                } else {
+                    const deleteFolder = button('删除文件夹…', '', () => requestDelete('folder', folder.id));
+                    deleteFolder.setAttribute('data-delete-folder', folder.id);
+                    folderActions.append(deleteFolder);
+                }
+                panel.append(folderActions);
+            }
+        }
+
         const list = element('div', undefined, '', 'sw-library-list');
         const documents = data.documents.filter(item => filter === null || item.folderId === filter)
             .slice().sort((left, right) => dateValue(right.createdAt) - dateValue(left.createdAt));
@@ -197,10 +323,23 @@ export function createDocumentLibrary({ settings, persist, host, getDraft, onOpe
         for (const saved of documents) {
             const item = element('div', undefined, 'sw-library-item');
             const open = button(saved.title, '', () => { void openDocument(saved.id); });
+            open.setAttribute('data-open-document', saved.id);
             open.setAttribute('aria-label', `打开正文：${saved.title}`);
             const folderName = data.folders.find(folder => folder.id === saved.folderId)?.name ?? '未分类';
             const time = new Date(saved.createdAt).toLocaleString('zh-CN', { hour12: false });
             item.append(open, element('small', `${saved.story || '未标注故事'} · ${folderName} · ${time}`, 'sw-note'));
+            if (pendingDelete?.kind === 'document' && pendingDelete.id === saved.id) {
+                item.append(element('p', `确认删除「${saved.title}」？删除后无法从目录恢复。`, 'sw-note'));
+                const confirmDocument = button('确认删除正文', '', () => { void confirmDeleteDocument(saved.id); });
+                confirmDocument.setAttribute('data-confirm-delete-document', saved.id);
+                const cancelDocument = button('取消', '', () => cancelDelete('document', saved.id));
+                cancelDocument.setAttribute('data-cancel-delete-document', saved.id);
+                item.append(confirmDocument, cancelDocument);
+            } else {
+                const deleteDocument = button('删除…', '', () => requestDelete('document', saved.id));
+                deleteDocument.setAttribute('data-delete-document', saved.id);
+                item.append(deleteDocument);
+            }
             list.append(item);
         }
         panel.append(list);

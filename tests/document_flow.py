@@ -74,11 +74,12 @@ window.addEventListener('load', async()=>{
     const generate=async(mode='outline')=>{
         const button=document.querySelector(`[data-sw-mode="${mode}"]`);
         button.click();
-        await until(()=>!button.disabled);
+        el('sw-generate').click();
+        await until(()=>!el('sw-generate').disabled);
     };
     const openLibrary=async()=>{
-        if(!el('sw-library-host').querySelector('.sw-library-item button'))el('sw-library-toggle').click();
-        await until(()=>!!el('sw-library-host').querySelector('.sw-library-item button'));
+        if(!el('sw-library-host').querySelector('[data-open-document]'))el('sw-library-toggle').click();
+        await until(()=>!!el('sw-library-host').querySelector('[data-open-document]'));
     };
     const save=async(title,folder='',newFolder='')=>{
         el('sw-save-document').click();
@@ -98,7 +99,7 @@ window.addEventListener('load', async()=>{
             check('source_and_word_settings_survive_reload',state().wordCount==='custom'&&state().customWordCount===4200&&state().worldBooks.length===2);
             check('api_key_never_persisted',el('sw-api-key').value===''&&!JSON.stringify(state()).includes('OWN_SECRET'));
             await openLibrary();
-            el('sw-library-host').querySelector('.sw-library-item button').click();
+            el('sw-library-host').querySelector('[data-open-document]').click();
             check('reopened_after_reload_is_formatted',el('sw-output').querySelector('h1')?.textContent==='月下归舟');
             parent.finish();return;
         }
@@ -125,7 +126,7 @@ window.addEventListener('load', async()=>{
         check('clear_keeps_library',documents().length===1&&el('sw-output').classList.contains('sw-empty')&&el('sw-save-document').disabled&&el('sw-copy').disabled);
         await openLibrary();
         check('library_title_is_inert',!el('sw-library-host').querySelector('em')&&el('sw-library-host').textContent.includes('归舟<em>存档</em>'));
-        el('sw-library-host').querySelector('.sw-library-item button').click();
+        el('sw-library-host').querySelector('[data-open-document]').click();
         check('library_reopens_body_and_saved_title',el('sw-output').querySelector('h1')?.textContent==='月下归舟'&&el('sw-document-title').textContent==='归舟<em>存档</em>');
         fixtureContext.characterId=1;fixtureContext.chatId='second-chat';callbacks.chat_changed();
         check('chat_switch_clears_only_current_body',documents().length===1&&el('sw-save-document').disabled&&el('sw-output').classList.contains('sw-empty'));
@@ -141,7 +142,7 @@ window.addEventListener('load', async()=>{
         for(const button of document.querySelectorAll('[data-sw-mode]')){
             await generate(button.dataset.swMode);
             const modePrompt=parent.calls.at(-1).prompt;
-            check('mode_'+button.dataset.swMode,modePrompt.includes('【创作任务：'+button.textContent+'】')&&modePrompt.includes('【默认正文格式与美化】'));
+            check('mode_'+button.dataset.swMode,modePrompt.includes('【创作任务：'+button.querySelector('span').textContent+'】')&&modePrompt.includes('【默认正文格式与美化】'));
             modePrompts.push(modePrompt);
         }
         check('all_ten_modes_have_distinct_prompts',modePrompts.length===10&&new Set(modePrompts).size===10);
@@ -160,10 +161,11 @@ window.addEventListener('load', async()=>{
         check('unreadable_selected_book_blocks_generation',parent.calls.length===calls&&el('sw-status').textContent.includes('无法读取'));
         deferGeneration=true;
         document.querySelector('[data-sw-mode="outline"]').click();
+        el('sw-generate').click();
         await until(()=>!!pendingResolve);
         fixtureContext.characterId=0;fixtureContext.chatId='third-chat';callbacks.chat_changed();
         pendingResolve('# 不应重现的旧稿');deferGeneration=false;
-        await until(()=>!document.querySelector('[data-sw-mode="outline"]').disabled);
+        await until(()=>!el('sw-generate').disabled);
         check('stale_result_never_reappears_after_chat_switch',el('sw-output').classList.contains('sw-empty')&&!el('sw-output').textContent.includes('不应重现'));
         change('sw-api-mode','own');change('sw-endpoint','https://fixture.invalid/v1');change('sw-model','fixture-model');el('sw-api-key').value='OWN_SECRET';
         await generate();

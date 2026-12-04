@@ -71,7 +71,7 @@ window.addEventListener('load', async () => {
         const v = visualViewport;
         return r.width > 0 && r.height > 0 && r.left >= v.offsetLeft - 1 && r.top >= v.offsetTop - 1 && r.right <= v.offsetLeft + v.width + 1 && r.bottom <= v.offsetTop + v.height + 1;
     };
-    const buttonWidths = () => [...document.querySelectorAll('.sw-actions .menu_button')].every(button => button.getBoundingClientRect().width >= Math.min(120, innerWidth - 64));
+    const buttonWidths = () => [...document.querySelectorAll('.sw-mode-grid .menu_button')].every(button => button.getBoundingClientRect().width >= Math.min(120, innerWidth - 64));
     try {
         if (FIXTURE.late) {
             check('entry_does_not_wait_for_chat', !!document.getElementById('sw-toggle'));
